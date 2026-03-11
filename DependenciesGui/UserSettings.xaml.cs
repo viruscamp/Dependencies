@@ -215,9 +215,20 @@ namespace Dependencies
 			{
 				Dependencies.Properties.Settings.Default.TreeDepth = TreeDepth;
 			}
-			
 
-			if (TreeBuildCombo.SelectedItem != null)
+            int BinaryCacheFilesCount = Dependencies.Properties.Settings.Default.BinaryCacheFilesCount;
+            if (Int32.TryParse(BinaryCacheFilesCountValue.Text, out BinaryCacheFilesCount))
+            {
+                Dependencies.Properties.Settings.Default.BinaryCacheFilesCount = BinaryCacheFilesCount;
+            }
+
+            int BinaryCacheFilesSizeMB = Dependencies.Properties.Settings.Default.BinaryCacheFilesSizeMB;
+            if (Int32.TryParse(BinaryCacheFilesSizeMBValue.Text, out BinaryCacheFilesSizeMB))
+            {
+                Dependencies.Properties.Settings.Default.BinaryCacheFilesSizeMB = BinaryCacheFilesSizeMB;
+            }
+
+            if (TreeBuildCombo.SelectedItem != null)
             {
                 Dependencies.Properties.Settings.Default.TreeBuildBehaviour = TreeBuildCombo.SelectedItem.ToString();
             }
@@ -353,7 +364,6 @@ namespace Dependencies
 		private void NumericOnly(System.Object sender, System.Windows.Input.TextCompositionEventArgs e)
 		{
 			e.Handled = IsTextNumeric(e.Text);
-
 		}
 
 		private static bool IsTextNumeric(string str)

@@ -76,7 +76,10 @@ namespace Dependencies
             Phlib.InitializePhLib();
 
 			// Load singleton for binary caching
-			BinaryCache.InitializeBinaryCache(Dependencies.BinaryCacheOption.GetGlobalBehaviour() == Dependencies.BinaryCacheOption.BinaryCacheOptionValue.Yes);
+			BinaryCache.InitializeBinaryCache(
+                Dependencies.BinaryCacheOption.GetGlobalBehaviour() == Dependencies.BinaryCacheOption.BinaryCacheOptionValue.Yes,
+                Dependencies.Properties.Settings.Default.BinaryCacheFilesCount,
+                Dependencies.Properties.Settings.Default.BinaryCacheFilesSizeMB);
 
 
 			// https://www.red-gate.com/simple-talk/blogs/wpf-menu-displays-to-the-left-of-the-window/

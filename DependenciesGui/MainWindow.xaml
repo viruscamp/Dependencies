@@ -104,6 +104,7 @@
             </MenuItem>
             <MenuItem x:Name="OptionsItem" Header="_Options" Height="25" Width="54">
                 <MenuItem x:Name="CustomizeSearchFoldersItem" Header="_Customize search folders" Height="25" Margin="0" Command="local:MainWindow.OpenCustomizeSearchFolderCommand" IsEnabled="{Binding Path=DataContext.EnableSearchFolderCustomization, Source=OneWay}"/>
+                <MenuItem x:Name="_UseAppInits" Header="Use AppInits" Height="25" InputGestureText="F8" IsCheckable="True" IsChecked="{Binding Source={x:Static properties:Settings.Default}, Path=UseAppInits, Mode=TwoWay}" Margin="0,0.2,0,0"/>
                 <Separator Height="3" Margin="0"/>
                 <MenuItem x:Name="UserSettingsItem" Header="_Properties" Height="25" Margin="0" Command="local:MainWindow.OpenUserSettingsCommand"/>
             </MenuItem>

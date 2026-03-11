@@ -154,5 +154,41 @@ namespace Dependencies.Properties {
                 this["BinaryCacheOptionValue"] = value;
             }
         }
+        
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("True")]
+        public bool UseAppInits {
+            get {
+                return ((bool)(this["UseAppInits"]));
+            }
+            set {
+                this["UseAppInits"] = value;
+            }
+        }
+        
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("200")]
+        public int BinaryCacheFilesCount {
+            get {
+                return ((int)(this["BinaryCacheFilesCount"]));
+            }
+            set {
+                this["BinaryCacheFilesCount"] = value;
+            }
+        }
+        
+        [global::System.Configuration.UserScopedSettingAttribute()]
+        [global::System.Diagnostics.DebuggerNonUserCodeAttribute()]
+        [global::System.Configuration.DefaultSettingValueAttribute("300")]
+        public int BinaryCacheFilesSizeMB {
+            get {
+                return ((int)(this["BinaryCacheFilesSizeMB"]));
+            }
+            set {
+                this["BinaryCacheFilesSizeMB"] = value;
+            }
+        }
     }
 }

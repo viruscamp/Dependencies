@@ -859,7 +859,7 @@ namespace Dependencies
 				return;
 			}
 
-			BinaryCache.InitializeBinaryCache(use_bin_cache);
+			BinaryCache.InitializeBinaryCache(use_bin_cache, 200, 300);
 
 			if (eps.Count == 0)
             {

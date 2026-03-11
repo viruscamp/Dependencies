@@ -960,13 +960,53 @@ namespace Dependencies
 
                 NewTreeContexts.Add(DllImport.Name, ImportModule);
 
-
-                // AppInitDlls are triggered by user32.dll, so if the binary does not import user32.dll they are not loaded.
-                ProcessAppInitDlls(NewTreeContexts, newPe, ImportModule);
+                if (Dependencies.Properties.Settings.Default.UseAppInits)
+                {
+                    // AppInitDlls are triggered by user32.dll, so if the binary does not import user32.dll they are not loaded.
+                    ProcessAppInitDlls(NewTreeContexts, newPe, ImportModule);
+                }
 
 
                 // if mscoree.dll is imported, it means the module is a C# assembly, and we can use Mono.Cecil to enumerate its references
                 ProcessClrImports(NewTreeContexts, newPe, ImportModule);
+            }
+
+            var forwardImports = new SortedDictionary<string, List<string>>(); // dllname.dll --> [fun1, func2]
+            foreach (var dllExport in newPe.GetExports())
+            {
+                if (string.IsNullOrEmpty(dllExport.ForwardedName))
+                    continue;
+                var names = dllExport.ForwardedName.Trim().Split('.');
+                if (names.Length != 2)
+                {
+                    Debug.WriteLine(string.Format("invalide forwarded export: {0}", dllExport.ForwardedName));
+                    continue;
+                }
+                var dllName = names[0] + ".dll";
+                var funcName = names[1];
+
+                Debug.WriteLine(string.Format("forwarded to: {0}", dllName));
+
+                if (!forwardImports.TryGetValue(dllName, out var funcNames))
+                {
+                    funcNames = new List<string>();
+                    forwardImports.Add(dllName, funcNames);
+                }
+                funcNames.Add(funcName);
+            }
+
+            foreach (var p in forwardImports)
+            {
+                var dllName = p.Key;
+                var funcNames = p.Value;
+
+                var forwardDll = new PeImportDll()
+                {
+                    Name = dllName,
+                    ImportList = new List<PeImport>()
+                };
+                ImportContext ImportModule = ResolveImport(forwardDll);
+                NewTreeContexts.Add(dllName, ImportModule);
             }
         }
 
@@ -1372,11 +1412,11 @@ namespace Dependencies
         private void CopyFilePath_Executed(object sender, ExecutedRoutedEventArgs e)
         {
             ModuleTreeViewItem Source = e.Source as ModuleTreeViewItem;
-            String SelectedModuleName = Source.GetTreeNodeHeaderName(Dependencies.Properties.Settings.Default.FullPath);
+            String SelectedModuleName = Source.ModuleFilePath;
             if (Source == null)
                 return;
 
-            Clipboard.SetText(SelectedModuleName);
+            Clipboard.SetDataObject(SelectedModuleName);
         }
 
         private void OpenInExplorer_Executed(object sender, ExecutedRoutedEventArgs e)
@@ -1385,7 +1425,7 @@ namespace Dependencies
             if (Source == null)
                 return;
 
-            String SelectedModuleName = Source.GetTreeNodeHeaderName(Dependencies.Properties.Settings.Default.FullPath);
+            String SelectedModuleName = Source.ModuleFilePath;
             String commandParameter = "/select,\"" + SelectedModuleName + "\"";
 
             Process.Start("explorer.exe", commandParameter);

@@ -36,7 +36,7 @@ namespace Dependencies
             }
         }
 
-		public static void InitializeBinaryCache(bool UseCache)
+		public static void InitializeBinaryCache(bool UseCache, int binaryCacheFilesCount, int binaryCacheFilesSizeMB)
 		{
 			if (UseCache)
 			{
@@ -44,7 +44,7 @@ namespace Dependencies
 				   Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
 				   "Dependencies"
 			   );
-				Instance = new BinaryCacheImpl(ApplicationLocalAppDataPath, 200);
+				Instance = new BinaryCacheImpl(ApplicationLocalAppDataPath, binaryCacheFilesCount, binaryCacheFilesSizeMB);
 			}
 			else
 			{
@@ -291,10 +291,11 @@ namespace Dependencies
 
     public class BinaryCacheImpl :  BinaryCache
     {
-        public BinaryCacheImpl(string ApplicationAppDataPath, int _MaxBinaryCount)
+        public BinaryCacheImpl(string ApplicationAppDataPath, int _MaxBinaryCount, int _MaxBinarySizeMB)
         {
             BinaryDatabase = new Dictionary<string, PE>();
             MaxBinaryCount = _MaxBinaryCount;
+            MaxBinarySize = _MaxBinarySizeMB * 1024l * 1024l;
             string platform = (IntPtr.Size == 8) ? "x64" : "x86";
 
             BinaryCacheFolderPath = Path.Combine(ApplicationAppDataPath, "BinaryCache", platform);
@@ -341,14 +342,20 @@ namespace Dependencies
             }
             BinaryDatabase.Clear();
 
+            int filesCount = 0;
+            long filesSize = 0;
             foreach (var file in new DirectoryInfo(BinaryCacheFolderPath).EnumerateFiles()
-                .OrderByDescending(fi => fi.LastAccessTime).Skip(MaxBinaryCount))
+                .OrderByDescending(fi => fi.LastAccessTime))
             {
+                filesCount += 1;
+                filesSize += file.Length;
+                if (filesCount <= MaxBinaryCount && filesSize <= MaxBinarySize) continue;
+
                 try
                 {
                     file.Delete();
                 }
-                catch (System.UnauthorizedAccessException uae)
+                catch (UnauthorizedAccessException uae)
                 {
                     // The BinaryCache is shared among serveral Dependencies.exe instance
                     // so only the last one alive can clear the cache.
@@ -455,6 +462,7 @@ namespace Dependencies
         #region Members
         private readonly Dictionary<string, PE> BinaryDatabase;
         private int MaxBinaryCount;
+        private long MaxBinarySize;
 
         private string BinaryCacheFolderPath;
 
