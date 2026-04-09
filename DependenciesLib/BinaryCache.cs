@@ -4,6 +4,7 @@ using System.IO;
 using System.Diagnostics;
 using Dependencies.ClrPh;
 using System.ComponentModel;
+using System.Linq;
 
 namespace Dependencies
 {
@@ -111,7 +112,7 @@ namespace Dependencies
 
             // ApiSet override the underneath search location if found or not
             ModuleSearchStrategy ModuleLocation = ResolvedFilepath.Item1;
-            if (ApiSetName != null /*&& (ResolvedFilepath.Item2 != null)*/)
+            if (!string.IsNullOrEmpty(ApiSetName) /*&& (ResolvedFilepath.Item2 != null)*/)
                 ModuleLocation = ModuleSearchStrategy.ApiSetSchema;
 
             // 
@@ -123,6 +124,48 @@ namespace Dependencies
             return new Tuple<ModuleSearchStrategy, PE>(ModuleLocation, ResolvedModule);
         }
 
+        public static Tuple<ModuleSearchStrategy, PE> ResolveModule(PE RootPe, string ModulePath, string WorkingDirectory)
+        {
+            Tuple<ModuleSearchStrategy, string> ResolvedFilepath;
+
+            string absPath;
+            if (string.IsNullOrWhiteSpace(ModulePath))
+                throw new ArgumentException("File path cannot be null or empty.", nameof(ModulePath));
+
+            if (Path.IsPathRooted(ModulePath))
+            {
+                // If already an absolute path, get the normalized full path
+                absPath = Path.GetFullPath(ModulePath);
+            }
+            else
+            {
+                // If relative, combine with the working directory
+                if (string.IsNullOrWhiteSpace(WorkingDirectory))
+                    throw new ArgumentException("Base folder must be provided for relative paths.", nameof(WorkingDirectory));
+
+                // Combine base folder and relative file path, then get full path
+                absPath = Path.Combine(WorkingDirectory, ModulePath);
+                absPath = Path.GetFullPath(absPath);
+            }
+
+            if (File.Exists(absPath)) 
+            {
+                // if the file exists, we can use it directly
+                ResolvedFilepath = new Tuple<ModuleSearchStrategy, string>(ModuleSearchStrategy.Fullpath, absPath);
+            }
+            else
+            {
+                // Can not find the path.
+                ResolvedFilepath = new Tuple<ModuleSearchStrategy, string>(ModuleSearchStrategy.NOT_FOUND, null);
+            }
+
+            PE ResolvedModule = null;
+            if (ResolvedFilepath.Item2 != null)
+                ResolvedModule = LoadPe(ResolvedFilepath.Item2);
+
+
+            return new Tuple<ModuleSearchStrategy, PE>(ResolvedFilepath.Item1, ResolvedModule);
+        }
 
         private static ApiSetSchema ApiSetmapCache = Phlib.GetApiSetSchema();
 
@@ -135,7 +178,7 @@ namespace Dependencies
         {
             // Look for api set target 
             if (!ImportDllName.StartsWith("api-", StringComparison.CurrentCultureIgnoreCase) && !ImportDllName.StartsWith("ext-", StringComparison.CurrentCultureIgnoreCase))
-                return null;
+                return "";
 
            
             // Strip the .dll extension and search for matching targets
@@ -144,7 +187,7 @@ namespace Dependencies
             if ((Targets != null) && (Targets.Count > 0))
                 return Targets[0];
 
-            return null;
+            return "";
         }
 
         public static bool LookupImport(string ModuleFilePath, string ImportName, int ImportOrdinal, bool ImportByOrdinal)
@@ -292,12 +335,7 @@ namespace Dependencies
     {
         public BinaryCacheImpl(string ApplicationAppDataPath, int _MaxBinaryCount)
         {
-
             BinaryDatabase = new Dictionary<string, PE>();
-            FilepathDatabase = new Dictionary<string, PE>();
-            BinaryDatabaseLock = new Object();
-            LruCache = new List<string>();
-
             MaxBinaryCount = _MaxBinaryCount;
             string platform = (IntPtr.Size == 8) ? "x64" : "x86";
 
@@ -307,12 +345,6 @@ namespace Dependencies
 
         public override void Load()
         {
-            // "warm up" the cache
-            foreach (var CachedBinary in Directory.EnumerateFiles(BinaryCacheFolderPath))
-            {
-                GetBinaryAsync(CachedBinary);
-            }
-
             string System32Folder = Environment.GetFolderPath(Environment.SpecialFolder.System);
             string SysWow64Folder = Environment.GetFolderPath(Environment.SpecialFolder.SystemX86);
 
@@ -340,53 +372,63 @@ namespace Dependencies
                 {
                     GetBinaryAsync(Path.Combine(SysWow64Folder, KnownDll));
                 }
-
             }
-
         }
 
         public override void Unload()
         {
-            // cut off the LRU cache
-            LruCache = LruCache.GetRange(0, Math.Min(LruCache.Count, MaxBinaryCount));
-
-            foreach (var CachedBinary in Directory.EnumerateFiles(BinaryCacheFolderPath))
+            foreach (var kv in BinaryDatabase)
             {
-                string PeHash = GetBinaryHash(CachedBinary);
+                kv.Value.Unload();
+            }
+            BinaryDatabase.Clear();
 
-                if (LruCache.Find(Hash => (Hash == PeHash)) == null)
+            foreach (var file in new DirectoryInfo(BinaryCacheFolderPath).EnumerateFiles()
+                .OrderByDescending(fi => fi.LastAccessTime).Skip(MaxBinaryCount))
+            {
+                try
                 {
-                    // Force map unloading before deleting file
-                    if (BinaryDatabase.ContainsKey(PeHash))
-                    {
-                        BinaryDatabase[PeHash].Unload();
-                    }
-
-                    try
-                    {
-                        File.Delete(CachedBinary);
-                    }
-                    catch (System.UnauthorizedAccessException uae)
-                    {
-                        // The BinaryCache is shared among serveral Dependencies.exe instance
-                        // so only the last one alive can clear the cache.
-                        Debug.WriteLine("[BinaryCache] Could not unload file {0:s} : {1:s} ", CachedBinary, uae);
-                    }
-
+                    file.Delete();
+                }
+                catch (System.UnauthorizedAccessException uae)
+                {
+                    // The BinaryCache is shared among serveral Dependencies.exe instance
+                    // so only the last one alive can clear the cache.
+                    Debug.WriteLine("[BinaryCache] Could not unload file {0:s} : {1:s} ", file.FullName, uae);
                 }
             }
+        }
 
+        private PE LoadCachedBinary(string peHash)
+        {
+            var cachedBinaryFile = Path.Combine(BinaryCacheFolderPath, peHash);
+            if (!NativeFile.Exists(cachedBinaryFile))
+            {
+                return null;
+            }
 
-            // flush the cache
-            BinaryDatabase.Clear();
-            FilepathDatabase.Clear();
+            PE cachedPE = new PE(cachedBinaryFile);
+            try
+            {
+                // update LastAccessTime to save LRU to disk
+                // note: Windows from Vista disable updating LastAccessTime by default,
+                // so we have to update it manually.
+                new FileInfo(cachedBinaryFile).LastAccessTime = DateTime.Now;
+            }
+            catch { }
+
+            if (!cachedPE.Load())
+            {
+                return null;
+            }
+
+            return cachedPE;
         }
 
         public void GetBinaryAsync(string PePath, RunWorkerCompletedEventHandler Callback = null)
         {
             BackgroundWorker bw = new BackgroundWorker();
             bw.DoWork += (sender, e) => {
-
                 GetBinary(PePath);
             };
 
@@ -394,7 +436,6 @@ namespace Dependencies
             {
                 bw.RunWorkerCompleted += Callback;
             }
-
 
             bw.RunWorkerAsync();
         }
@@ -409,47 +450,39 @@ namespace Dependencies
                 return null;
             }
 
-            string Fullpath = Path.GetFullPath(PePath);
-            if (FilepathDatabase.ContainsKey(Fullpath))
-            {
-                // TODO : update LRU cache
-                PE sShadowBinary = FilepathDatabase[Fullpath];
-                sShadowBinary.Filepath = Fullpath;
-                return sShadowBinary;
-            }
-
             string PeHash = GetBinaryHash(PePath);
             //Debug.WriteLine(String.Format("File {0:s} hash : {1:s} ", PePath, PeHash), "BinaryCache");
 
             // A sync lock is mandatory here in order not to load twice the
             // same binary from two differents workers
-            lock (BinaryDatabaseLock)
+            PE cachedPE;
+            lock (BinaryDatabase)
             {
-                bool hit = BinaryDatabase.ContainsKey(PeHash);
-
-                // Cache "miss"
-                if (!hit)
+                // Memory Cache "miss"
+                if (!BinaryDatabase.TryGetValue(PeHash, out cachedPE))
                 {
-
-                    string DestFilePath = Path.Combine(BinaryCacheFolderPath, PeHash);
-                    if (!File.Exists(DestFilePath) && (DestFilePath != PePath))
+                    cachedPE = LoadCachedBinary(PeHash);
+                    if (cachedPE == null)
                     {
-                        // Debug.WriteLine(String.Format("FileCopy from {0:s} to {1:s}", PePath, DestFilePath), "BinaryCache");
-                        NativeFile.Copy(PePath, DestFilePath);
+                        // Disk Cache miss
+                        string DestFilePath = Path.Combine(BinaryCacheFolderPath, PeHash);
+                        if (!File.Exists(DestFilePath) && (DestFilePath != PePath))
+                        {
+                            // Debug.WriteLine(String.Format("FileCopy from {0:s} to {1:s}", PePath, DestFilePath), "BinaryCache");
+                            NativeFile.Copy(PePath, DestFilePath);
+                        }
+                        cachedPE = LoadCachedBinary(PeHash);
+                        if (cachedPE == null)
+                        {
+                            BinaryDatabase.Remove(PeHash);
+                            return null;
+                        }
                     }
-
-                    PE NewShadowBinary = new PE(DestFilePath);
-                    NewShadowBinary.Load();
-
-                    LruCache.Add(PeHash);
-                    BinaryDatabase.Add(PeHash, NewShadowBinary);
-                    FilepathDatabase.Add(Fullpath, NewShadowBinary);
+                    BinaryDatabase.Add(PeHash, cachedPE);
                 }
             }
 
-            // Cache "Hit"
-            UpdateLru(PeHash);
-            PE ShadowBinary = BinaryDatabase[PeHash];
+            PE ShadowBinary = cachedPE;
             ShadowBinary.Filepath = Path.GetFullPath(PePath); // convert any paths to an absolute one.
 
             Debug.WriteLine(String.Format("File {0:s} loaded from {1:s}", PePath, Path.Combine(BinaryCacheFolderPath, PeHash)), "BinaryCache");
@@ -461,28 +494,11 @@ namespace Dependencies
             return NativeFile.GetPartialHashFile(PePath, 1024);
         }
 
-        protected void UpdateLru(string PeHash)
-        {
-            string MatchingHash = LruCache.Find(Hash => (Hash == PeHash));
-            if (null == MatchingHash)
-                return;
-
-            lock (BinaryDatabaseLock)
-            {
-                // prepend the matching item at the beginning of the list
-                LruCache.Remove(MatchingHash);
-                LruCache.Insert(0, MatchingHash);
-            }
-        }
-
         #region Members
-        private List<string> LruCache;
-        private Dictionary<string, PE> BinaryDatabase;
-        private Dictionary<string, PE> FilepathDatabase;
-        private Object BinaryDatabaseLock;
+        private readonly Dictionary<string, PE> BinaryDatabase;
+        private int MaxBinaryCount;
 
         private string BinaryCacheFolderPath;
-        private int MaxBinaryCount;
 
         #endregion Members
     }
