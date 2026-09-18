@@ -40,9 +40,17 @@ namespace Dependencies
             return hashcode;
         }
 
-        public string Name;
-        public string Filepath;
-        public ModuleFlag Flags;
+        public override bool Equals(object obj)
+        {
+            return obj is ModuleCacheKey key &&
+                   Name == key.Name &&
+                   Filepath == key.Filepath &&
+                   Flags == key.Flags;
+        }
+
+        public string Name { get; }
+        public string Filepath { get; }
+        public ModuleFlag Flags { get; }
     }
 
 
